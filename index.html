@@ -1435,7 +1435,7 @@
     if (tiers.length < 2) { tableEl.innerHTML = ''; tableEl.style.display = 'none'; return; }
     tableEl.style.display = 'block';
     tableEl.innerHTML = tiers.map(tier => {
-      const rangeLabel = tier.maxQty === Infinity ? `${tier.minQty}+ pcs` : `${tier.minQty}–${tier.maxQty} pcs`;
+      const rangeLabel = `${tier.minQty}+ pcs`;
       return `<div class="tier-row" data-min="${tier.minQty}" data-max="${tier.maxQty === Infinity ? '' : tier.maxQty}" role="button" tabindex="0">
         <span class="tier-qty">${rangeLabel}</span>
         <span class="tier-price">RM${tier.price.toFixed(2)} each</span>
