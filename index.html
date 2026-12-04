@@ -355,6 +355,7 @@
   header .cat-dropdown-btn, header .lang-btn, header .cart-btn { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.35); color: #FFFFFF; }
   header .cat-dropdown-btn.active { background: rgba(255,255,255,0.25); }
   header .cart-count { background: #FFC61A; color: #14181A; }
+  header #history-toggle { color: #FFFFFF; }
   header .search-bar { border-color: transparent; background: #FFFFFF; }
   /* Compact header on phones */
   @media (max-width: 600px) {
@@ -366,6 +367,15 @@
     header .search-wrap { padding: 2px 12px 8px; }
     header .search-bar { padding: 0 12px; height: 40px; min-height: 0; border-radius: 20px; }
     header .search-bar input { height: 38px; padding: 0; font-size: 16px; }
+  }
+  /* Compact header on laptops / tablets */
+  @media (min-width: 601px) {
+    header nav { padding-top: 8px; padding-bottom: 6px; }
+    header .cat-dropdown-btn { width: 34px; height: 34px; }
+    header .lang-btn, header .cart-btn { height: 34px; padding-top: 0; padding-bottom: 0; }
+    header .search-wrap { padding-top: 2px; padding-bottom: 10px; }
+    header .search-bar { padding: 0 16px; height: 42px; min-height: 0; }
+    header .search-bar input { height: 40px; padding: 0; font-size: 15px; }
   }
 </style>
 </head>
