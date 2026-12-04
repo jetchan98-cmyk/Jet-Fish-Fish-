@@ -356,6 +356,17 @@
   header .cat-dropdown-btn.active { background: rgba(255,255,255,0.25); }
   header .cart-count { background: #FFC61A; color: #14181A; }
   header .search-bar { border-color: transparent; background: #FFFFFF; }
+  /* Compact header on phones */
+  @media (max-width: 600px) {
+    header nav { padding: 6px 12px 4px; }
+    header .logo { font-size: 15px; }
+    header .cat-dropdown-btn { width: 32px; height: 32px; border-radius: 9px; }
+    header .lang-btn, header .cart-btn { height: 30px; }
+    header #history-toggle { padding-top: 2px; padding-bottom: 2px; }
+    header .search-wrap { padding: 2px 12px 8px; }
+    header .search-bar { padding: 0 12px; height: 40px; min-height: 0; border-radius: 20px; }
+    header .search-bar input { height: 38px; padding: 0; font-size: 16px; }
+  }
 </style>
 </head>
 <body>
