@@ -345,6 +345,13 @@
 
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Swimming-fish background — fixed layer (works on iPhone, unlike background-attachment: fixed) */
+  body { background: transparent; }
+  html { background: #F4FBFA; }
+  body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='200'%3E%3Cg fill='%230F6E63' fill-opacity='.08'%3E%3Cpath d='M20 40q14-12 30 0l10-8v16l-10-8q-16 12-30 0z'/%3E%3Cpath d='M150 110q20-16 42 0l14-11v22l-14-11q-22 16-42 0z'/%3E%3Cpath d='M60 165q11-9 24 0l8-6v12l-8-6q-13 9-24 0z'/%3E%3Ccircle cx='200' cy='40' r='3'/%3E%3Ccircle cx='208' cy='28' r='2'/%3E%3C/g%3E%3C/svg%3E") repeat, linear-gradient(180deg, #F4FBFA, #E0F1F0); }
+  header { background: rgba(255,255,255,0.72); }
 </style>
 </head>
 <body>
@@ -364,7 +371,7 @@
         <span id="lbl-remember-me">Keep me logged in on this device</span>
       </label>
       <button id="client-login-btn">Log In</button>
-      <div class="client-login-error" id="client-login-error">Incorrect login ID or password.</div>
+      <div class="client-login-error" id="client-login-error"></div>
       <button class="client-forgot-link" id="client-forgot-link" type="button">Forgot password?</button>
     </div>
 
