@@ -400,15 +400,11 @@
           </button>
           <div id="reports-body" class="reports-body">
             <div id="reports-on-summary" class="reports-on-summary"></div>
-            <div class="quick-actions" style="grid-template-columns: 1fr 1fr;">
-              <button class="qa-btn qa-outline" id="qa-price-pdf">Price List PDF</button>
-              <button class="qa-btn qa-outline" id="qa-available-codes">Get Available Codes</button>
-            </div>
-            <div class="quick-actions" style="grid-template-columns: 1fr; margin-top:10px;">
+            <div class="quick-actions" style="grid-template-columns: 1fr;">
               <button class="qa-btn qa-outline" id="qa-combo-pdf">2-in-1 PDF (Photo Catalog + Price List)</button>
             </div>
             <div class="quick-actions" style="grid-template-columns: 1fr; margin-top:10px;">
-              <button class="qa-btn qa-outline" id="qa-stockcheck-pdf">Stock Check Codes PDF (all codes only)</button>
+              <button class="qa-btn qa-outline" id="qa-price-pdf">Price List PDF</button>
             </div>
           </div>
         </div>
@@ -418,16 +414,6 @@
             <div id="photo-catalog-progress-bar" style="background:var(--brand-blue); height:100%; width:0%; transition:width 0.2s ease;"></div>
           </div>
           <div id="photo-catalog-progress-text" style="font-size:12.5px; color:var(--ink-soft); margin-top:8px;">Loading photos…</div>
-        </div>
-
-        <div class="editor-card" id="available-codes-panel" style="display:none;">
-          <h3>Available Fish Codes</h3>
-          <div class="sub">Every fish currently toggled ON, as plain text — one code per line.</div>
-          <textarea class="bulk-textarea" id="available-codes-output" readonly style="min-height:200px;"></textarea>
-          <div style="display:flex; gap:8px; margin-top:10px;">
-            <button class="save-btn" id="copy-available-codes-btn" type="button" style="margin:0; flex:1;">Copy to Clipboard</button>
-            <button class="back-btn" id="close-available-codes-btn" type="button" style="margin:0; width:auto; padding:0 20px;">Close</button>
-          </div>
         </div>
 
         <div class="avail-filter-toggle">
@@ -1417,7 +1403,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const pill = document.getElementById('reports-on-count');
     if (pill) pill.textContent = `${on.length} ON`;
     const sum = document.getElementById('reports-on-summary');
-    if (sum) sum.innerHTML = `<b>${on.length}</b> of ${fishList.length} fish are ON now, in <b>${cats}</b> categor${cats === 1 ? 'y' : 'ies'} — this is what the Price List and 2-in-1 PDFs will include (Stock Check lists all codes).` +
+    if (sum) sum.innerHTML = `<b>${on.length}</b> of ${fishList.length} fish are ON now, in <b>${cats}</b> categor${cats === 1 ? 'y' : 'ies'} — this is what the 2-in-1 and Price List PDFs will include.` +
       (noPhoto ? ` <span style="color:var(--red);">${noPhoto} ON fish have no photo.</span>` : '');
   }
 
@@ -1851,26 +1837,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const sorted = [...tiers].sort((a, b) => a.qty - b.qty);
     return sorted.map(t => `${t.qty}xRM${formatPriceNum(t.price)}`).join(' / ');
   }
-
-  document.getElementById('qa-available-codes').addEventListener('click', () => {
-    const codes = fishList.filter(f => f.available).map(f => f.code).sort();
-    document.getElementById('available-codes-output').value = codes.join('\n');
-    document.getElementById('available-codes-panel').style.display = 'block';
-  });
-  document.getElementById('close-available-codes-btn').addEventListener('click', () => {
-    document.getElementById('available-codes-panel').style.display = 'none';
-  });
-  document.getElementById('copy-available-codes-btn').addEventListener('click', async () => {
-    const textarea = document.getElementById('available-codes-output');
-    try {
-      await navigator.clipboard.writeText(textarea.value);
-      showToast('Copied to clipboard');
-    } catch (e) {
-      textarea.select();
-      document.execCommand('copy');
-      showToast('Copied to clipboard');
-    }
-  });
 
   // ---------- PDF TEXT: mixed Chinese / English rendering ----------
   // Embedded Noto Sans SC Regular contains the source font's full BMP repertoire,
@@ -2322,112 +2288,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       progressPanel.style.display = 'none';
       btn.disabled = false;
     }, 600);
-  });
-
-  // ---------- STOCK CHECK CODES PDF (codes only, for manual weekly count) ----------
-  // A compact multi-column grid of every fish code (ON + OFF), sorted, so you can
-  // print it and tick items off during a physical stock count. No names, no prices.
-  document.getElementById('qa-stockcheck-pdf').addEventListener('click', () => {
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-    pdfMissingChars = new Set();
-
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const marginX = 30, marginTop = 54, marginBottom = 28;
-
-    // Every code, both ON and OFF (a stock count covers all stock), sorted A→Z.
-    // Sorted on the NORMALIZED code (dash/space stripped) so a code that's missing
-    // its dash in the database — e.g. "GGF1725" instead of "GGF-1725" — still lands
-    // in its correct numeric position instead of being shoved to the end of its
-    // prefix group (plain string sort treats "-" as sorting before any digit, which
-    // pushes every non-dashed code after ALL dashed ones of the same prefix).
-    const codes = fishList.map(f => f.code).filter(Boolean)
-      .sort((a, b) => normalizeCode(a).localeCompare(normalizeCode(b)));
-    const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'numeric', year: 'numeric' });
-
-    // ---- Fit EVERYTHING into exactly 2 pages ----
-    // The grid auto-densifies as the list grows: we search column counts and row
-    // heights until all codes fit within MAX_PAGES, preferring a comfortable layout
-    // (fewest columns / tallest rows) that still fits. Codes fill column-by-column,
-    // top-to-bottom, so you read down each column like your Excel QC form.
-    const MAX_PAGES = 2;
-    const usableW = pageWidth - marginX * 2;
-    const usableH = pageHeight - marginTop - marginBottom;
-
-    // Candidate layouts, from most comfortable (big) to most dense (small).
-    const candidates = [];
-    for (let cols = 8; cols <= 14; cols++) {
-      for (let rowH = 15; rowH >= 9; rowH -= 0.5) {
-        const fontSize = Math.min(9, rowH - 4);
-        const rowsPerCol = Math.floor(usableH / rowH);
-        const perPage = cols * rowsPerCol;
-        candidates.push({ cols, rowH, fontSize, rowsPerCol, perPage, capacity: perPage * MAX_PAGES });
-      }
-    }
-    // Pick the first (most comfortable) layout whose 2-page capacity holds all codes.
-    let layout = candidates.find(c => c.capacity >= codes.length);
-    if (!layout) layout = candidates[candidates.length - 1]; // extreme fallback (very long lists)
-
-    const { cols, rowH, fontSize, rowsPerCol, perPage } = layout;
-    const colW = usableW / cols;
-    const totalPages = Math.min(MAX_PAGES, Math.max(1, Math.ceil(codes.length / perPage)));
-
-    doc.setFont('helvetica', 'normal');
-
-    for (let page = 0; page < totalPages; page++) {
-      if (page > 0) doc.addPage();
-      // Header
-      doc.setTextColor(0, 0, 0);
-      doc.setFontSize(13);
-      doc.text('Jet Fish — Stock Check', marginX, 30);
-      doc.setFontSize(9);
-      doc.setTextColor(90, 90, 90);
-      doc.text(`${today}   ·   ${codes.length} codes`, marginX, 44);
-      doc.setDrawColor(0, 0, 0);
-      doc.setLineWidth(0.8);
-      doc.line(marginX, 49, pageWidth - marginX, 49);
-
-      const pageCodes = codes.slice(page * perPage, (page + 1) * perPage);
-      doc.setFontSize(fontSize);
-      doc.setTextColor(0, 0, 0);
-      const boxSize = Math.min(8, rowH - 5);
-      // Prefix = letters before the dash (AGL, BAB, KOI…). We draw a THICK line above
-      // the first code of every new prefix group so each set is instantly visible.
-      const prefixOf = (code) => { const m = String(code).match(/^[A-Za-z]+/); return m ? m[0].toUpperCase() : code; };
-      pageCodes.forEach((code, i) => {
-        const col = Math.floor(i / rowsPerCol);
-        const row = i % rowsPerCol;
-        const x = marginX + col * colW;
-        const y = marginTop + row * rowH + fontSize;
-
-        // Thick divider when the prefix changes from the previous code (across the
-        // whole run, so page 2 / new columns still get a divider when a group starts).
-        const globalIndex = page * perPage + i;
-        const prevCode = globalIndex > 0 ? codes[globalIndex - 1] : null;
-        const isNewGroup = !prevCode || prefixOf(code) !== prefixOf(prevCode);
-        if (isNewGroup && globalIndex > 0) {
-          const lineY = marginTop + row * rowH - 1;   // just above this code's row
-          doc.setDrawColor(0, 0, 0);
-          doc.setLineWidth(1.6);                       // thick, clearly visible
-          doc.line(x, lineY, x + colW - 4, lineY);
-        }
-
-        // small tick box + code
-        doc.setDrawColor(120, 120, 120);
-        doc.setLineWidth(0.5);
-        doc.rect(x, y - fontSize + 1.5, boxSize, boxSize);
-        doc.text(code, x + boxSize + 4, y);
-      });
-
-      // Footer / page number
-      doc.setFontSize(8.5);
-      doc.setTextColor(120, 120, 120);
-      doc.text(`Jet Fish  ·  Jet: ${CONTACT_PHONE}`, marginX, pageHeight - 14);
-      doc.text(`Page ${page + 1} / ${totalPages}`, pageWidth - marginX, pageHeight - 14, { align: 'right' });
-    }
-
-    doc.save(`Jet-Fish-Stock-Check-${today.replace(/\//g, '-')}.pdf`);
   });
 
 
