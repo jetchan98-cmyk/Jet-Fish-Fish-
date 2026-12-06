@@ -2220,21 +2220,37 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]);
       pdfDrawText(doc, [f.code, f.size].filter(Boolean).join('   ·   '), tx, ty, 8.5);
 
-      // price pinned to the bottom of the card
-      const pp = pdfPriceParts(f.tiers);
-      const by = y + cellH - pad - (pp.rest ? 11 : 0);
-      let px = tx;
-      if (pp.mainQty) { doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, pp.mainQty, px, by, 9.5); px += pdfTextWidth(doc, pp.mainQty, 9.5); }
-      pdfBold = true; doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
-      pdfDrawText(doc, pp.main, px, by, 14); pdfBold = false;
-      if (pp.rest) { doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]); pdfDrawText(doc, pdfWrapText(doc, pp.rest, tw, 8.5, 1)[0], tx, by + 12, 8.5); }
+      // prices pinned to the bottom of the card: equal-size blocks side by side,
+      // bulk (offer) prices highlighted in gold so customers notice the deal
+      const tiers = (f.tiers || []).map(t => ({ qty: Number(t.qty), price: Number(t.price) })).sort((p, q) => p.qty - q.qty).slice(0, 3);
+      const blockW = tw / 3, blockH = 30, by0 = y + cellH - pad - blockH;
+      if (!tiers.length) {
+        doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, 'Ask for price', tx, by0 + 20, 11);
+      }
+      tiers.forEach((t, j) => {
+        const bx = tx + j * blockW;
+        const cx = j > 0 ? bx + 8 : bx;
+        if (j > 0) {   // thin divider between price blocks
+          doc.setDrawColor(PDF_LINE[0], PDF_LINE[1], PDF_LINE[2]); doc.setLineWidth(0.6);
+          doc.line(bx + 1, by0 + 3, bx + 1, by0 + blockH - 2);
+        }
+        const label = t.qty === 1 ? '1 pc' : `${t.qty}+ pcs`;
+        doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]);
+        pdfDrawText(doc, label, cx, by0 + 10, 7.5);
+        const priceTxt = 'RM' + t.price.toFixed(2);
+        const size = pdfFitOneLine(doc, priceTxt, blockW - (j > 0 ? 10 : 4), 13, 9);
+        pdfBold = true;
+        doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
+        pdfDrawText(doc, priceTxt, cx, by0 + 25, size);
+        pdfBold = false;
+      });
     });
 
     const endPage = doc.internal.getNumberOfPages();
     for (let p = startPage; p <= endPage; p++) {
       doc.setPage(p);
       doc.setTextColor(150, 156, 152);
-      pdfDrawText(doc, 'Prices in RM. Bulk prices apply from the quantity shown.', marginX, pageHeight - 18, 8);
+      pdfDrawText(doc, 'Prices in RM. Buy more, pay less per fish.', marginX, pageHeight - 18, 8);
       pdfDrawText(doc, `Page ${p - startPage + 1} / ${endPage - startPage + 1}`, pageWidth - marginX, pageHeight - 18, 8, 'right');
     }
   }
@@ -2470,8 +2486,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           m.priceLines.forEach(([q, pr], i) => {
             const ty = at(i, m.priceLines.length);
             doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, q, x, ty, BODY);
-            pdfBold = i === 0;
-            const col = i === 0 ? PDF_GREEN : PDF_INK; doc.setTextColor(col[0], col[1], col[2]);
+            pdfBold = true;
+            doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
             pdfDrawText(doc, pr, x + 38, ty, BODY); pdfBold = false;
           });
           // group heading band across the whole row, drawn last so it sits on top
