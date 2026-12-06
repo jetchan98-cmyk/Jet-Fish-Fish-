@@ -970,11 +970,20 @@ BET-0166"></textarea>
   (function initSheetButton() {
     const KEY = 'jetfish_admin_sheet_url';
     const get = () => { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
+    // Accepts any way of sharing the sheet: browser address bar, the Sheets app "Copy link",
+    // Drive links, short links, or a link with extra text around it.
+    function cleanSheetLink(text) {
+      const t = String(text || '').trim();
+      const id = (t.match(/\/d\/([\w-]{20,})/) || t.match(/[?&]id=([\w-]{20,})/) || [])[1];
+      if (id) return `https://docs.google.com/spreadsheets/d/${id}/edit`;
+      const any = t.match(/https?:\/\/[^\s]*(google\.com|goo\.gl)[^\s]*/i);
+      return any ? any[0] : '';
+    }
     function askLink() {
-      const v = prompt('Paste the link of your "Jet Fish Stock" Google Sheet (copy it from the address bar):', get() || 'https://docs.google.com/spreadsheets/d/');
+      const v = prompt('Paste the link of your "Jet Fish Stock" Google Sheet:', get());
       if (v === null) return '';
-      const url = v.trim();
-      if (!/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]{20,}/.test(url)) { alert('That doesn\'t look like a Google Sheets link. It should start with https://docs.google.com/spreadsheets/d/…'); return ''; }
+      const url = cleanSheetLink(v);
+      if (!url) { alert("That doesn't look like a Google Sheets link. In the Sheets app tap ⋯ → Share & export → Copy link, then paste it here."); return ''; }
       try { localStorage.setItem(KEY, url); } catch (e) {}
       return url;
     }
