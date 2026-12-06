@@ -1879,8 +1879,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     return runs;
   }
 
+  let pdfBold = false;   // set true around a draw call to get bold Latin text
   function pdfSetFont(doc, font, size) {
-    doc.setFont(font, 'normal');
+    doc.setFont(font, (font === 'helvetica' && pdfBold) ? 'bold' : 'normal');
     doc.setFontSize(size);
   }
 
@@ -1897,7 +1898,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     else if (align === 'right') cx = x - pdfTextWidth(doc, text, size);
     for (const r of pdfRuns(text)) {
       pdfSetFont(doc, r.font, size);
-      doc.text(r.text, cx, y);
+      if (pdfBold && r.font !== 'helvetica') {
+        doc.setDrawColor(doc.getTextColor()); doc.setLineWidth(size * 0.045);
+        doc.text(r.text, cx, y, { renderingMode: 'fillThenStroke' });
+      } else doc.text(r.text, cx, y);
       cx += doc.getTextWidth(r.text);
     }
   }
@@ -2058,7 +2062,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     return await new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
-        const maxDim = 300;
+        const maxDim = 700;
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
         const w = Math.max(1, Math.round(img.width * scale));
         const h = Math.max(1, Math.round(img.height * scale));
@@ -2074,6 +2078,35 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     });
   }
 
+  // Re-cuts a photo to the catalog box shape so it is never stretched.
+  // Normal photos are cropped to fill the box (centred on the fish); very tall or
+  // very wide photos are shown whole on a light background instead of being cut hard.
+  function fitPhotoToBox(dataUrl, boxAspect) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const W = 420, H = Math.round(W / boxAspect);   // ~170 dpi at card size: sharp, small file
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#EEF2F0'; ctx.fillRect(0, 0, W, H);
+        const a = img.width / img.height;
+        if (a >= 0.95 && a <= 2.0) {            // crop to fill
+          let sw = img.width, sh = img.height, sx = 0, sy = 0;
+          if (a > boxAspect) { sw = img.height * boxAspect; sx = (img.width - sw) / 2; }
+          else { sh = img.width / boxAspect; sy = (img.height - sh) / 2; }
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+        } else {                                 // show whole photo
+          const sc = Math.min(W / img.width, H / img.height);
+          const w = img.width * sc, h = img.height * sc;
+          ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+        }
+        resolve(c.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
   // Loads every photo for the given fish list as data URLs (jsPDF needs actual
   // image data, not a URL), reporting progress via the shared progress panel.
   // Shared by both the standalone Photo Catalog button and the 2-in-1 button.
@@ -2085,7 +2118,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       progressBar.style.width = `${Math.round(pctStart + ((i + 1) / available.length) * (pctEnd - pctStart))}%`;
       if (f.images && f.images[0]) {
         try {
-          photoData[f.code] = await imageUrlToDataURL(f.images[0]);
+          photoData[f.code] = await fitPhotoToBox(await imageUrlToDataURL(f.images[0]), 4 / 3);
         } catch (e) {
           photoData[f.code] = null; // will show as "No Photo" placeholder
         }
@@ -2100,137 +2133,106 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   // is (it does not add a page first) — so callers control whether it lands on page
   // 1 or after some other content (e.g. the price list in the 2-in-1 PDF). Footer
   // and page numbers are scoped to only the pages this function itself creates.
+  const PDF_GREEN = [15, 110, 99], PDF_GOLD = [255, 198, 26], PDF_INK = [22, 26, 29];
+  const PDF_GREY = [110, 118, 124], PDF_LINE = [214, 220, 217], PDF_ORANGE = [180, 83, 9];
+
+  function pdfPriceParts(tiers) {
+    const t = (tiers || []).map(x => ({ qty: Number(x.qty), price: Number(x.price) })).sort((p, q) => p.qty - q.qty);
+    if (!t.length) return { main: 'Ask', mainQty: '', rest: '' };
+    return {
+      main: 'RM' + t[0].price.toFixed(2),
+      mainQty: t[0].qty > 1 ? `${t[0].qty}+ ` : '',
+      rest: t.slice(1).map(x => `${x.qty}+ RM${x.price.toFixed(2)}`).join('  ·  ')
+    };
+  }
+
+  function pdfPill(doc, text, x, y, size, fill, color, alignRight) {
+    pdfBold = true;
+    const w = pdfTextWidth(doc, text, size) + size * 1.1, h = size * 1.75;
+    const px = alignRight ? x - w : x;
+    doc.setFillColor(fill[0], fill[1], fill[2]);
+    doc.roundedRect(px, y, w, h, h / 2, h / 2, 'F');
+    doc.setTextColor(color[0], color[1], color[2]);
+    pdfDrawText(doc, text, px + size * 0.55, y + h / 2 + size * 0.36, size);
+    pdfBold = false;
+  }
+
   function drawPhotoCatalogSection(doc, available, photoData) {
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     const startPage = doc.internal.getNumberOfPages();
-
-    const marginX = 28, marginTop = 56, marginBottom = 46;  // top leaves room for title, bottom for footer
-    const cols = 3, rows = 3, perPage = cols * rows;         // 3×3 = 9 fish per page (bigger cells)
-    const gapX = 14, gapY = 16;
+    const marginX = 26, marginTop = 64, marginBottom = 40;
+    const cols = 3, rows = 3, perPage = cols * rows;
+    const gapX = 12, gapY = 12;
     const cellW = (pageWidth - marginX * 2 - gapX * (cols - 1)) / cols;
     const cellH = (pageHeight - marginTop - marginBottom - gapY * (rows - 1)) / rows;
-    // Each fish sits in its own rounded, bordered card. Reserve a fixed text area at
-    // the bottom for the full name + price; the photo fills the space above it.
-    const cellPad = 9;
-    const TEXT_AREA_H = 92;   // more room so the name (largest), code and price can be bigger
-    // Landscape (4:3) photo box — fish are horizontal, and phone cameras shoot 4:3,
-    // so a wide box fits fish photos far better than a square. Fills the full cell
-    // width; height is capped so the text area still fits below.
-    const photoW = cellW - cellPad * 2;
-    const photoH = Math.min(photoW * 3 / 4, cellH - cellPad * 2 - TEXT_AREA_H);
-
-    // Premium palette
-    const INK = [26, 30, 34];         // near-black for names
-    const ACCENT = [17, 78, 148];     // deep blue for code + price (brand-ish)
-    const BORDER = [70, 78, 88];      // visible dark-slate card border
-    const HAIRLINE = [206, 210, 214]; // light rules
-
+    const photoW = cellW, photoH = cellW * 3 / 4;     // photo runs edge to edge across the card
+    const pad = 9;
     const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'numeric', year: 'numeric' });
 
-    function drawPageHeader() {
-      // Title left, date right, with an accent rule beneath — clean letterhead feel.
-      doc.setTextColor(INK[0], INK[1], INK[2]);
-      pdfDrawText(doc, 'Jet Fish', marginX, 30, 15);
-      doc.setTextColor(120, 126, 132);
-      pdfDrawText(doc, 'Photo Catalog', marginX, 44, 9.5);
-      doc.setTextColor(120, 126, 132);
-      pdfDrawText(doc, today, pageWidth - marginX, 44, 9.5, 'right');
-      doc.setDrawColor(ACCENT[0], ACCENT[1], ACCENT[2]);
-      doc.setLineWidth(1.4);
-      doc.line(marginX, 49, pageWidth - marginX, 49);
+    function header() {
+      doc.setFillColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
+      doc.rect(0, 0, pageWidth, 46, 'F');
+      doc.setFillColor(PDF_GOLD[0], PDF_GOLD[1], PDF_GOLD[2]);
+      doc.circle(marginX + 4, 23, 4, 'F');
+      doc.setTextColor(255, 255, 255);
+      pdfBold = true; pdfDrawText(doc, 'Jet Fish', marginX + 13, 28, 16); pdfBold = false;
+      pdfDrawText(doc, 'Photo Catalog', marginX + 13 + pdfTextWidth(doc, 'Jet Fish ', 16) + 6, 28, 10.5);
+      pdfDrawText(doc, `${today}   ·   Jet: ${CONTACT_PHONE}`, pageWidth - marginX, 28, 9.5, 'right');
     }
 
     available.forEach((f, i) => {
-      const posInPage = i % perPage;
-      if (posInPage === 0) {
-        if (i > 0) doc.addPage();
-        drawPageHeader();
-      }
-      const col = posInPage % cols;
-      const row = Math.floor(posInPage / cols);
-      const x = marginX + col * (cellW + gapX);
-      const y = marginTop + row * (cellH + gapY);
+      const k = i % perPage;
+      if (k === 0) { if (i > 0) doc.addPage(); header(); }
+      const x = marginX + (k % cols) * (cellW + gapX);
+      const y = marginTop + Math.floor(k / cols) * (cellH + gapY);
 
-      // Rounded card with a thicker, clearly visible border.
+      // card
       doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(BORDER[0], BORDER[1], BORDER[2]);
-      doc.setLineWidth(1.3);
-      doc.roundedRect(x, y, cellW, cellH, 6, 6, 'FD');
+      doc.setDrawColor(PDF_LINE[0], PDF_LINE[1], PDF_LINE[2]);
+      doc.setLineWidth(0.8);
+      doc.roundedRect(x, y, cellW, cellH, 7, 7, 'FD');
 
-      // Photo centred at the top of the card (landscape 4:3 box).
-      const photoX = x + (cellW - photoW) / 2;
-      const photoY = y + cellPad;
+      // photo (already cut to 4:3, so nothing is stretched)
       if (photoData[f.code]) {
-        try {
-          const mimeMatch = photoData[f.code].match(/^data:image\/(\w+);/);
-          let fmt = mimeMatch ? mimeMatch[1].toUpperCase() : 'JPEG';
-          if (fmt === 'JPG') fmt = 'JPEG';
-          if (!['JPEG', 'PNG', 'WEBP'].includes(fmt)) fmt = 'JPEG';
-          doc.addImage(photoData[f.code], fmt, photoX, photoY, photoW, photoH, undefined, 'FAST');
-        } catch (e) {
-          doc.setFillColor(240, 241, 242);
-          doc.rect(photoX, photoY, photoW, photoH, 'F');
-        }
+        try { doc.addImage(photoData[f.code], 'JPEG', x + 0.6, y + 0.6, photoW - 1.2, photoH - 0.6, undefined, 'FAST'); }
+        catch (e) { doc.setFillColor(238, 242, 240); doc.rect(x + 0.6, y + 0.6, photoW - 1.2, photoH - 0.6, 'F'); }
       } else {
-        doc.setFillColor(240, 241, 242);
-        doc.rect(photoX, photoY, photoW, photoH, 'F');
-        doc.setTextColor(160);
-        pdfDrawText(doc, 'No Photo', photoX + photoW / 2, photoY + photoH / 2, 8, 'center');
+        doc.setFillColor(238, 242, 240); doc.rect(x + 0.6, y + 0.6, photoW - 1.2, photoH - 0.6, 'F');
+        doc.setTextColor(150, 158, 154); pdfDrawText(doc, 'No photo yet', x + photoW / 2, y + photoH / 2 + 3, 9, 'center');
       }
-      doc.setDrawColor(HAIRLINE[0], HAIRLINE[1], HAIRLINE[2]);
-      doc.setLineWidth(0.5);
-      doc.rect(photoX, photoY, photoW, photoH);
+      // group tag + pre-order tag on the photo
+      pdfPill(doc, String(f.category || '').toUpperCase(), x + 6, y + 6, 7, [255, 255, 255], PDF_GREEN, false);
+      if (f.preorder) pdfPill(doc, 'Pre-order', x + cellW - 6, y + 6, 7, PDF_ORANGE, [255, 255, 255], true);
 
-      // Text area below the photo.
-      const textX = x + cellPad;
-      const textW = cellW - cellPad * 2;
-      const textTop = photoY + photoH + 9;
-      const textBottom = y + cellH - cellPad;
+      // text block
+      const tx = x + pad, tw = cellW - pad * 2;
+      let ty = y + photoH + 15;
+      pdfBold = true;
+      const nameLines = pdfWrapText(doc, f.name || '', tw, 10.5, 2);
+      doc.setTextColor(PDF_INK[0], PDF_INK[1], PDF_INK[2]);
+      nameLines.forEach(l => { pdfDrawText(doc, l, tx, ty, 10.5); ty += 12.5; });
+      pdfBold = false;
+      if (f.zh) { doc.setTextColor(70, 76, 80); pdfDrawText(doc, pdfWrapText(doc, f.zh, tw, 9.5, 1)[0], tx, ty, 9.5); ty += 12; }
+      doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]);
+      pdfDrawText(doc, [f.code, f.size].filter(Boolean).join('   ·   '), tx, ty, 8.5);
 
-      const codeStr = f.code || '';
-      const nameStr = `${f.name || ''}${f.zh ? ' ' + f.zh : ''}`.trim();
-      const sizeStr = f.size || '';
-      const priceStr = tierSummaryCompact(f.tiers);
-
-      const LABEL = INK;   // labels in black too — clean, uniform, easy to read
-      const fields = [
-        { label: 'Code', value: codeStr, color: INK },
-        { label: 'Name', value: nameStr, color: INK },
-        { label: 'Size', value: sizeStr, color: INK },
-        { label: 'Price', value: priceStr, color: ACCENT },
-      ];
-
-      // Labelled spec block: Code / Name / Size / Price, left-aligned, fitted to card.
-      const layout = pdfLayoutFields(doc, fields, textW, textBottom - textTop, 10.5, 6);
-      let fy = textTop + layout.size;
-      layout.built.forEach((b) => {
-        doc.setTextColor(LABEL[0], LABEL[1], LABEL[2]);
-        pdfDrawText(doc, b.prefix, textX, fy, layout.size);
-        const vc = b.fld.color;
-        doc.setTextColor(vc[0], vc[1], vc[2]);
-        if (b.lines[0]) pdfDrawText(doc, b.lines[0], textX + b.prefixW, fy, layout.size);
-        for (let kk = 1; kk < b.lines.length; kk++) {
-          fy += layout.lineH;
-          pdfDrawText(doc, b.lines[kk], textX + b.prefixW, fy, layout.size);
-        }
-        fy += layout.lineH + layout.fieldGap;
-      });
+      // price pinned to the bottom of the card
+      const pp = pdfPriceParts(f.tiers);
+      const by = y + cellH - pad - (pp.rest ? 11 : 0);
+      let px = tx;
+      if (pp.mainQty) { doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, pp.mainQty, px, by, 9.5); px += pdfTextWidth(doc, pp.mainQty, 9.5); }
+      pdfBold = true; doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
+      pdfDrawText(doc, pp.main, px, by, 14); pdfBold = false;
+      if (pp.rest) { doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]); pdfDrawText(doc, pdfWrapText(doc, pp.rest, tw, 8.5, 1)[0], tx, by + 12, 8.5); }
     });
 
-    // Footer on every page THIS SECTION drew: your shop name + phone (ownership
-    // stamp) and page numbers scoped to this section only.
     const endPage = doc.internal.getNumberOfPages();
     for (let p = startPage; p <= endPage; p++) {
       doc.setPage(p);
-      const fy = pageHeight - 26;
-      doc.setDrawColor(HAIRLINE[0], HAIRLINE[1], HAIRLINE[2]);
-      doc.setLineWidth(0.6);
-      doc.line(marginX, fy - 10, pageWidth - marginX, fy - 10);
-      doc.setTextColor(90, 96, 102);
-      pdfDrawText(doc, `Jet Fish  ·  Jet: ${CONTACT_PHONE}`, marginX, fy, 8.5);
-      doc.setTextColor(150, 155, 160);
-      pdfDrawText(doc, `Page ${p - startPage + 1} / ${endPage - startPage + 1}`, pageWidth - marginX, fy, 8.5, 'right');
+      doc.setTextColor(150, 156, 152);
+      pdfDrawText(doc, 'Prices in RM. Bulk prices apply from the quantity shown.', marginX, pageHeight - 18, 8);
+      pdfDrawText(doc, `Page ${p - startPage + 1} / ${endPage - startPage + 1}`, pageWidth - marginX, pageHeight - 18, 8, 'right');
     }
   }
 
@@ -2390,196 +2392,102 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     const startPage = doc.internal.getNumberOfPages();
-
     const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'numeric', year: 'numeric' });
+    const M = 34, BODY = 9.5;
+    const NO_W = 26, CODE_W = 64, SIZE_W = 56, PRICE_W = 124;
+    const FISH_W = pageWidth - M * 2 - (NO_W + CODE_W + SIZE_W + PRICE_W);
 
-    // ONE uniform font size for the entire table — no per-cell shrinking, so every
-    // fish reads at the same size. Columns are sized so Code, Size and Price always
-    // fit on one line; only long Fish names get an ellipsis ("…") at that same size.
-    const FISH_COL = 3, PRICE_COL = 5, CODE_COL = 2, GROUP_COL = 1;
-    const NO_W = 24, GROUP_W = 58, CODE_W = 62, SIZE_W = 48, PRICE_W = 110;
-    const FISH_COL_W = pageWidth - 80 - (NO_W + GROUP_W + CODE_W + SIZE_W + PRICE_W);
-    const FISH_TEXT_W = FISH_COL_W - 8; // minus left+right cell padding
-    const GROUP_TEXT_W = GROUP_W - 8;
-    const CODE_TEXT_W = CODE_W - 8;
-    const BODY_SIZE = 9.5;              // uniform size for every body cell
+    // Title band (first page of the price list)
+    doc.setFillColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
+    doc.rect(0, 0, pageWidth, 46, 'F');
+    doc.setFillColor(PDF_GOLD[0], PDF_GOLD[1], PDF_GOLD[2]);
+    doc.circle(M + 4, 23, 4, 'F');
+    doc.setTextColor(255, 255, 255);
+    pdfBold = true; pdfDrawText(doc, 'Jet Fish', M + 13, 28, 16); pdfBold = false;
+    pdfDrawText(doc, 'Price List', M + 13 + pdfTextWidth(doc, 'Jet Fish ', 16) + 6, 28, 10.5);
+    pdfDrawText(doc, `${today}   ·   Jet: ${CONTACT_PHONE}`, pageWidth - M, 28, 9.5, 'right');
+    doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]);
+    pdfDrawText(doc, 'PM for photos & videos / 图片视频请私讯', M, 62, 9);
+    pdfDrawText(doc, `${available.length} fish`, pageWidth - M, 62, 9, 'right');
 
-    const rows = available.map((f, i) => [
-      i + 1, f.category, f.code,
-      f.zh ? `${f.name} ${f.zh}` : f.name,   // hand-drawn one line (with … if too long)
-      f.size || '', tiersToPriceString(f.tiers)
-    ]);
+    // One table row per fish. The first fish of each group carries the group
+    // heading band on top of its own row, so a heading can never be left alone
+    // at the bottom of a page.
+    const GROUP_H = 19;
+    const body = [];
+    let lastGroup = null;
+    available.forEach((f, i) => {
+      const t = (f.tiers || []).map(x => ({ qty: Number(x.qty), price: Number(x.price) })).sort((p, q) => p.qty - q.qty);
+      const group = f.category !== lastGroup ? String(f.category || '').toUpperCase() : null;
+      lastGroup = f.category;
+      const nameLines = pdfWrapText(doc, (f.name || '') + (f.zh ? ' ' + f.zh : ''), FISH_W - 10 - (f.preorder ? 52 : 0), BODY, 3);
+      const priceLines = t.map(x => [`${x.qty}+`, `RM${x.price.toFixed(2)}`]);
+      const meta = { n: i + 1, code: f.code, size: f.size || '', nameLines, priceLines, pre: !!f.preorder, group };
+      const lines = Math.max(nameLines.length, priceLines.length, 1);
+      body.push([0, 1, 2, 3, 4].map(() => ({ content: new Array(lines).fill('.').join('\n'), meta })));
+    });
 
-    // Date/contact block drawn once, directly above the table — page 1 only
-    doc.setTextColor(0, 0, 0);
-    pdfDrawText(doc, `Date: ${today}`, pageWidth / 2, 26, 8, 'center');
-    pdfDrawText(doc, `Jet: ${CONTACT_PHONE}`, pageWidth / 2, 38, 8, 'center');
-    pdfDrawText(doc, 'PM for photos & videos / 图片视频请私讯', pageWidth / 2, 50, 8, 'center');
-
-    // Minimum row height so single-tier rows don't look cramped and every row has
-    // consistent breathing room. Multi-tier price rows grow taller automatically to
-    // fit their extra lines. Autotable will paginate naturally based on real height.
-    const startY = 58, marginBottom = 22;
-    const rowH = 22;                    // comfortable minimum for a single-line row
-
-    // Pure black & white: black text, black borders, plain white rows — no grey
-    // zebra shading. Borders are drawn on every cell (Excel-gridline style).
-    const sharedOpts = {
-      startY,
-      margin: { top: startY, bottom: marginBottom, left: 40, right: 40 },
-      theme: 'grid',
-      rowPageBreak: 'avoid',   // never split one fish's row across two pages
-      styles: {
-        font: 'helvetica', fontSize: BODY_SIZE, textColor: [0, 0, 0],
-        cellPadding: { top: 3, bottom: 3, left: 4, right: 4 },
-        halign: 'left', valign: 'middle',
-        overflow: 'hidden',                     // never wrap — Size/Group etc. stay one line
-        fillColor: [255, 255, 255],
-        minCellHeight: rowH, lineWidth: 0.75, lineColor: [0, 0, 0]
+    let zebra = 0;
+    const lh = BODY * 1.2;
+    doc.autoTable({
+      startY: 72,
+      margin: { top: 30, bottom: 34, left: M, right: M },
+      head: [['No.', 'Code', 'Fish', 'Size', 'Price']],
+      body,
+      showHead: 'everyPage',
+      rowPageBreak: 'avoid',
+      theme: 'plain',
+      styles: { font: 'helvetica', fontSize: BODY, textColor: PDF_INK, cellPadding: { top: 4, bottom: 4, left: 5, right: 5 }, valign: 'middle', minCellHeight: 20, overflow: 'hidden' },
+      headStyles: { fillColor: PDF_GREEN, textColor: [255, 255, 255], fontStyle: 'bold', minCellHeight: 20 },
+      columnStyles: { 0: { cellWidth: NO_W }, 1: { cellWidth: CODE_W }, 2: { cellWidth: FISH_W }, 3: { cellWidth: SIZE_W }, 4: { cellWidth: PRICE_W } },
+      didParseCell: (d) => {
+        if (d.section !== 'body') return;
+        const m = d.cell.raw.meta;
+        if (d.column.index === 0) { zebra = m.group ? 1 : zebra + 1; }
+        d.cell.styles.fillColor = (zebra % 2 === 0) ? [246, 248, 247] : [255, 255, 255];
+        if (m.group) d.cell.styles.cellPadding = { top: 4 + GROUP_H, bottom: 4, left: 5, right: 5 };
       },
-      headStyles: {
-        fillColor: [0, 0, 0], textColor: [255, 255, 255],
-        font: 'helvetica', fontSize: BODY_SIZE, valign: 'middle',
-        minCellHeight: rowH, lineWidth: 0.75, lineColor: [0, 0, 0]
-      },
-      didParseCell: (data) => {
-        if (data.section !== 'body') return;
-        const c = data.column.index;
-        // Code/Group are hand-drawn as ONE line (Code must never lose a digit;
-        // Group names are short category words). Stash the value, reserve 1 line.
-        if (c === CODE_COL || c === GROUP_COL) {
-          data.cell.__oneLine = Array.isArray(data.cell.text) ? data.cell.text.join(' ') : data.cell.text;
-          data.cell.text = ['.'];
+      willDrawCell: (d) => { if (d.section === 'body') d.cell.text = []; },
+      didDrawCell: (d) => {
+        if (d.section !== 'body') return;
+        const m = d.cell.raw.meta, c = d.column.index;
+        const top = m.group ? GROUP_H : 0;
+        const cy = d.cell.y + top + (d.cell.height - top) / 2;   // centre of the fish part of the row
+        const x = d.cell.x + 5;
+        const at = (i, nn) => cy + BODY * 0.35 + (i - (nn - 1) / 2) * lh;
+        if (c === 0) { doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, String(m.n), x, at(0, 1), BODY); }
+        if (c === 1) { doc.setTextColor(PDF_INK[0], PDF_INK[1], PDF_INK[2]); pdfDrawText(doc, m.code, x, at(0, 1), pdfFitOneLine(doc, m.code, CODE_W - 10, BODY, 7)); }
+        if (c === 3) { doc.setTextColor(PDF_INK[0], PDF_INK[1], PDF_INK[2]); pdfDrawText(doc, m.size, x, at(0, 1), pdfFitOneLine(doc, m.size, SIZE_W - 10, BODY, 7)); }
+        if (c === 2) {
+          doc.setTextColor(PDF_INK[0], PDF_INK[1], PDF_INK[2]);
+          m.nameLines.forEach((ln, i) => pdfDrawText(doc, ln, x, at(i, m.nameLines.length), BODY));
+          if (m.pre) pdfPill(doc, 'Pre-order', d.cell.x + d.cell.width - 5, cy - 6, 7, PDF_ORANGE, [255, 255, 255], true);
         }
-        // Fish holds the full English + Chinese name. It WRAPS onto as many lines
-        // as needed instead of truncating with "…" — every word of a long name
-        // (Chinese included) must show, matching what the photo catalog already
-        // does. maxLines is generous (5) so the ellipsis fallback never actually
-        // triggers for any realistic fish name; the row simply grows taller.
-        if (c === FISH_COL) {
-          const full = Array.isArray(data.cell.text) ? data.cell.text.join(' ') : data.cell.text;
-          data.cell.__fishLines = full ? pdfWrapText(doc, full, FISH_TEXT_W, BODY_SIZE, 5) : [''];
-          data.cell.text = new Array(data.cell.__fishLines.length).fill('.');
-        }
-        // Price is hand-drawn too, but never truncated — a price must show in full.
-        // For multi-tier prices (2+ tiers), split by " / " so each tier can render on
-        // its own line at full body size instead of being crammed into a shrunken
-        // one-liner. Row height auto-grows to fit the extra lines.
-        if (c === PRICE_COL) {
-          const full = Array.isArray(data.cell.text) ? data.cell.text.join(' ') : data.cell.text;
-          data.cell.__priceLines = full ? full.split(' / ') : [''];
-          data.cell.text = new Array(data.cell.__priceLines.length).fill('.');
-        }
-      },
-      columnStyles: {
-        0: { cellWidth: NO_W, halign: 'left' },
-        1: { cellWidth: GROUP_W },
-        2: { cellWidth: CODE_W },
-        3: { cellWidth: FISH_COL_W },
-        4: { cellWidth: SIZE_W },
-        5: { cellWidth: PRICE_W }
-      },
-      willDrawCell: (data) => {
-        if (data.section !== 'body') return;
-        const c = data.column.index;
-        if (c === FISH_COL || c === CODE_COL || c === GROUP_COL) data.cell.text = [];
-        if (c === PRICE_COL) data.cell.text = [];
-      },
-      didDrawCell: (data) => {
-        if (data.section !== 'body') return;
-        const c = data.column.index;
-        const k = doc.internal.scaleFactor;
-        // Price: draw each tier on its OWN line at full body size, so 2- and 3-tier
-        // prices stay readable (never squeezed together into one shrunken line).
-        // If a single tier is still too long for the column, that one line shrinks
-        // just enough to fit — no digits are ever cut.
-        if (c === PRICE_COL) {
-          const lines = data.cell.__priceLines || [''];
-          if (!lines.length || (lines.length === 1 && !lines[0])) return;
-          data.cell.text = lines;
-          const pos = data.cell.getTextPos();
-          const maxW = PRICE_W - 8;
-          const lineH = BODY_SIZE * 1.15;
-          // Centre the WHOLE price block within the row's real height, using the
-          // same baseline convention as Code/Fish/Group (cell centre + size*0.5) so
-          // a single-tier price lines up with the rest of its row instead of sitting
-          // higher than its neighbours. Multi-line blocks stay symmetric around the
-          // same centre line, so they never spill past the border either.
-          const n = lines.length;
-          doc.setTextColor(0, 0, 0);
-          lines.forEach((ln, i) => {
-            const size = pdfFitOneLine(doc, ln, maxW, BODY_SIZE, 6.5);
-            const ty = data.cell.y + data.cell.height / 2 + BODY_SIZE * 0.5 + (i - (n - 1) / 2) * lineH;
-            pdfDrawText(doc, ln, pos.x, ty, size);
+        if (c === 4) {
+          m.priceLines.forEach(([q, pr], i) => {
+            const ty = at(i, m.priceLines.length);
+            doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, q, x, ty, BODY);
+            pdfBold = i === 0;
+            const col = i === 0 ? PDF_GREEN : PDF_INK; doc.setTextColor(col[0], col[1], col[2]);
+            pdfDrawText(doc, pr, x + 38, ty, BODY); pdfBold = false;
           });
-          return;
+          // group heading band across the whole row, drawn last so it sits on top
+          if (m.group) {
+            doc.setFillColor(227, 239, 236);
+            doc.rect(M, d.cell.y, pageWidth - M * 2, GROUP_H, 'F');
+            pdfBold = true; doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
+            pdfDrawText(doc, m.group, M + 5, d.cell.y + GROUP_H / 2 + 3.2, 9); pdfBold = false;
+          }
         }
-        // Fish: draw every wrapped line, centred as a block within the row — never
-        // truncated. Same symmetric centring as Price so a wrapped 2-line name
-        // lines up cleanly against a 2-tier price in the same row.
-        if (c === FISH_COL) {
-          const lines = data.cell.__fishLines || [''];
-          if (!lines.length || (lines.length === 1 && !lines[0])) return;
-          data.cell.text = lines;
-          const pos = data.cell.getTextPos();
-          const lineH = BODY_SIZE * 1.15;
-          const n = lines.length;
-          doc.setTextColor(0, 0, 0);
-          lines.forEach((ln, i) => {
-            const ty = data.cell.y + data.cell.height / 2 + BODY_SIZE * 0.5 + (i - (n - 1) / 2) * lineH;
-            pdfDrawText(doc, ln, pos.x, ty, BODY_SIZE);
-          });
-          return;
-        }
-        // Code: draw in FULL, shrink font only if the value would otherwise overflow.
-        // A truncated code ("MOO-19…") is useless to a customer — they need every
-        // digit to be able to order it — so codes must never be cut.
-        if (c === CODE_COL) {
-          const full = data.cell.__oneLine;
-          if (full == null || full === '') return;
-          data.cell.text = [full];
-          const maxW = CODE_W - 8;
-          const pos = data.cell.getTextPos();
-          const size = pdfFitOneLine(doc, full, maxW, BODY_SIZE, 6.5);
-          const ty = data.cell.y + data.cell.height / 2 + (size / k) * 0.5;
-          doc.setTextColor(0, 0, 0);
-          pdfDrawText(doc, full, pos.x, ty, size);
-          return;
-        }
-        // Group: short category word — keep the uniform body size and truncate
-        // with "…" only in the (very unlikely) case it overflows.
-        if (c !== GROUP_COL) return;
-        const full = data.cell.__oneLine;
-        if (full == null || full === '') return;
-        data.cell.text = [full];
-        const pos = data.cell.getTextPos();
-        const shown = pdfTruncateToWidth(doc, full, GROUP_TEXT_W, BODY_SIZE);
-        const ty = data.cell.y + data.cell.height / 2 + (BODY_SIZE / k) * 0.5; // vertical centre
-        doc.setTextColor(0, 0, 0);
-        pdfDrawText(doc, shown, pos.x, ty, BODY_SIZE);
       }
-    };
+    });
 
-    // Let autoTable paginate naturally — it fills each page with as many rows as
-    // actually fit given each row's real height. Single-tier, single-line-name rows
-    // are short so more fit per page; rows with wrapped Fish names or 2/3-tier
-    // prices take more vertical space, so fewer land on that page. This keeps every
-    // page looking tidy (no forced squeeze to hit an exact row count) rather than
-    // shrinking things to cram in a fixed 28–30 rows regardless of content.
-    // Header shows on page 1 only, matching your original Excel export.
-    doc.autoTable(Object.assign({}, sharedOpts, {
-      head: [['No.', 'Group', 'Code', 'Fish', 'Size', 'Price']],
-      body: rows,
-      showHead: 'firstPage'
-    }));
-
-    // Page numbers — scoped to just the pages this section drew, so it works
-    // correctly whether it's a standalone PDF or the first half of the 2-in-1.
     const endPage = doc.internal.getNumberOfPages();
     for (let p = startPage; p <= endPage; p++) {
       doc.setPage(p);
-      doc.setTextColor(0, 0, 0);
-      pdfDrawText(doc, `${p - startPage + 1}`, pageWidth - 40, pageHeight - 20, 9);
+      doc.setTextColor(150, 156, 152);
+      pdfDrawText(doc, 'Jet Fish  ·  Price List  ·  ' + today, M, pageHeight - 16, 8);
+      pdfDrawText(doc, `Page ${p - startPage + 1} / ${endPage - startPage + 1}`, pageWidth - M, pageHeight - 16, 8, 'right');
     }
   }
 
@@ -3225,11 +3133,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       : `<div style="color:var(--ink-soft);">Nothing to deactivate.</div>`;
 
     document.getElementById('codes-unknown-list').innerHTML = r.unknown.length
-      ? r.unknown.map(code => `<div class="codes-list-row"><span>${code}</span><span style="color:var(--red); font-weight:600;">No match found</span></div>`).join('')
+      ? r.unknown.map(code => `<div class="codes-list-row"><span>${unknownCodeLabel(code)}</span><span style="color:var(--red); font-weight:600;">No match found</span></div>`).join('')
       : `<div style="color:var(--ink-soft);">None.</div>`;
 
     document.getElementById('codes-duplicate-list').innerHTML = r.duplicates.length
-      ? r.duplicates.map(code => `<div class="codes-list-row"><span>${code}</span><span style="color:var(--red); font-weight:600;">Duplicate</span></div>`).join('')
+      ? r.duplicates.map(code => `<div class="codes-list-row"><span>${codeWithName(code)}</span><span style="color:var(--red); font-weight:600;">Duplicate</span></div>`).join('')
       : `<div style="color:var(--ink-soft);">None.</div>`;
   }
 
@@ -3316,11 +3224,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       : `<div style="color:var(--ink-soft);">None.</div>`;
 
     document.getElementById('turnoff-unknown-list').innerHTML = r.unknown.length
-      ? r.unknown.map(code => `<div class="codes-list-row"><span>${code}</span><span style="color:var(--red); font-weight:600;">No match found</span></div>`).join('')
+      ? r.unknown.map(code => `<div class="codes-list-row"><span>${unknownCodeLabel(code)}</span><span style="color:var(--red); font-weight:600;">No match found</span></div>`).join('')
       : `<div style="color:var(--ink-soft);">None.</div>`;
 
     document.getElementById('turnoff-duplicate-list').innerHTML = r.duplicates.length
-      ? r.duplicates.map(code => `<div class="codes-list-row"><span>${code}</span><span style="color:var(--red); font-weight:600;">Duplicate</span></div>`).join('')
+      ? r.duplicates.map(code => `<div class="codes-list-row"><span>${codeWithName(code)}</span><span style="color:var(--red); font-weight:600;">Duplicate</span></div>`).join('')
       : `<div style="color:var(--ink-soft);">None.</div>`;
   }
   document.getElementById('turnoff-textarea').addEventListener('input', renderTurnOffPreview);
@@ -3347,6 +3255,39 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     btn.disabled = false; btn.textContent = 'Turn Off Listed Fish';
   });
+
+  // ---------- Names for code lists (duplicate / unknown) ----------
+  function escHtml(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function findFishByCode(code) { const k = normalizeCode(code); return fishList.find(f => normalizeCode(f.code) === k); }
+  function codeWithName(code) {
+    const f = findFishByCode(code);
+    return f ? `${escHtml(f.code)} — ${escHtml(f.name)}` : escHtml(code);
+  }
+  // Closest real code: same code with/without a letter at the end, or one character different
+  function suggestFish(code) {
+    const k = normalizeCode(code);
+    const base = k.replace(/[A-Z]$/, '');
+    const oneOff = (a, b) => {
+      if (a === b) return false;
+      if (a.length === b.length) {
+        const diff = []; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
+        if (diff.length === 1) return true;
+        return diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]; // swapped digits
+      }
+      if (Math.abs(a.length - b.length) !== 1) return false;
+      const [x, y] = a.length < b.length ? [a, b] : [b, a];
+      for (let i = 0; i < y.length; i++) if (y.slice(0, i) + y.slice(i + 1) === x) return true;
+      return false;
+    };
+    const keys = fishList.map(f => [normalizeCode(f.code), f]);
+    const hit = keys.find(([c]) => c.replace(/[A-Z]$/, '') === base && c !== k) || keys.find(([c]) => oneOff(c, k));
+    return hit ? hit[1] : null;
+  }
+  function unknownCodeLabel(code) {
+    const s = suggestFish(code);
+    return escHtml(code) + ' <span style="color:var(--ink-soft);">— not in your fish list' +
+      (s ? `. Did you mean <b>${escHtml(s.code)} — ${escHtml(s.name)}</b>?` : '') + '</span>';
+  }
 
   // ---------- WEEKLY IMPORT: ADD ON ----------
   function analyzeAddOnInput() {
@@ -3398,11 +3339,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       : `<div style="color:var(--ink-soft);">None.</div>`;
 
     document.getElementById('addon-unknown-list').innerHTML = r.unknown.length
-      ? r.unknown.map(code => `<div class="codes-list-row"><span>${code}</span><span style="color:var(--red); font-weight:600;">No match found</span></div>`).join('')
+      ? r.unknown.map(code => `<div class="codes-list-row"><span>${unknownCodeLabel(code)}</span><span style="color:var(--red); font-weight:600;">No match found</span></div>`).join('')
       : `<div style="color:var(--ink-soft);">None.</div>`;
 
     document.getElementById('addon-duplicate-list').innerHTML = r.duplicates.length
-      ? r.duplicates.map(code => `<div class="codes-list-row"><span>${code}</span><span style="color:var(--red); font-weight:600;">Duplicate</span></div>`).join('')
+      ? r.duplicates.map(code => `<div class="codes-list-row"><span>${codeWithName(code)}</span><span style="color:var(--red); font-weight:600;">Duplicate</span></div>`).join('')
       : `<div style="color:var(--ink-soft);">None.</div>`;
   }
   document.getElementById('addon-textarea').addEventListener('input', renderAddOnPreview);
