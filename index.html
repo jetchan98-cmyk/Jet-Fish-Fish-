@@ -791,6 +791,12 @@
     'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
     'Content-Type': 'application/json'
   };
+  // Calls a database function (logins are checked inside the database — passwords never come to the browser)
+  async function dbRpc(name, args) {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, { method: 'POST', headers: supabaseHeaders, body: JSON.stringify(args) });
+    if (!res.ok) throw new Error(`${name} failed (${res.status})`);
+    return res.json();
+  }
 
   async function loadCatalog() {
     try {
@@ -962,7 +968,7 @@
     const color = colorForId(p.id);
     const icon = getIcon(p.category, color);
     const imgHtml = p.image
-      ? `<img src="${IMAGE_BASE_URL}${p.image}" alt="${p.name}" style="width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+      ? `<img src="${IMAGE_BASE_URL}${p.image}" alt="${p.name}" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
          <span style="display:none; width:100%; height:100%; align-items:center; justify-content:center;">${icon}</span>`
       : icon;
     const primaryName = lang === 'zh' && p.zh ? p.zh : p.name;
@@ -1171,7 +1177,7 @@
           <div class="cart-item-remove-action"><button class="cart-item-remove-btn" data-id="${p.id}">Remove</button></div>
           <div class="cart-item" data-id="${p.id}">
             <div class="ci-icon" style="background:${tintBg(color)};">${p.image
-              ? `<img src="${IMAGE_BASE_URL}${p.image}" alt="${p.name}" style="width:100%; height:100%; object-fit:cover; border-radius:4px;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"><span style="display:none; width:100%; height:100%; align-items:center; justify-content:center;">${icon}</span>`
+              ? `<img src="${IMAGE_BASE_URL}${p.image}" alt="${p.name}" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:cover; border-radius:4px;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"><span style="display:none; width:100%; height:100%; align-items:center; justify-content:center;">${icon}</span>`
               : icon}</div>
             <div class="ci-info"><div class="ci-name">${p.name}${p.preorder ? ` <span class="po-tag">${t('preorder')}</span>` : ''}</div><div class="ci-price">RM${unitPrice.toFixed(2)} / fish${isBulk ? ' (bulk)' : ''}${getMoq(p) > 1 ? ` · ${t('minOrder')} ${getMoq(p)}` : ''}</div></div>
             <div class="qty-control">
@@ -1582,9 +1588,8 @@
         const rows = res.ok ? await res.json() : [];
         if (rows[0]) saved = { company: rows[0].company || (saved && saved.company) || '', phone: rows[0].phone || (saved && saved.phone) || '' };
         else {
-          const cres = await fetch(`${SUPABASE_URL}/rest/v1/clients?username=eq.${encodeURIComponent(username)}&select=display_name`, { headers: supabaseHeaders });
-          const crows = cres.ok ? await cres.json() : [];
-          if (crows[0] && crows[0].display_name) saved = { company: crows[0].display_name, phone: (saved && saved.phone) || '' };
+          const displayName = await dbRpc('client_display_name', { p_username: username });
+          if (displayName) saved = { company: displayName, phone: (saved && saved.phone) || '' };
         }
       } catch (e) { console.warn('Could not load saved checkout details:', e); }
     }
@@ -1738,24 +1743,19 @@
     if (!username || !password) { errorEl.textContent = 'Please enter your login ID and password.'; return; }
 
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/clients?username=eq.${encodeURIComponent(username)}&select=*`, { headers: supabaseHeaders });
-      const rows = await res.json();
-      const client = rows[0];
-      const hash = await sha256(password);
-      if (client && client.password_hash === hash) {
-        if (!client.active) {
-          errorEl.textContent = 'Your access has been paused. Please contact us on WhatsApp (010-9881389).';
-          return;
-        }
+      // The password is checked inside the database; only ok / paused / wrong comes back.
+      // (The database also records the login time.)
+      const result = await dbRpc('client_login', { p_username: username, p_hash: await sha256(password) });
+      if (result && result.status === 'paused') {
+        errorEl.textContent = 'Your access has been paused. Please contact us on WhatsApp (010-9881389).';
+        return;
+      }
+      if (result && result.status === 'ok') {
         const remember = document.getElementById('client-remember-me').checked;
         setSession(username, remember);
-        // Record the login — best-effort, doesn't block getting into the shop
-        fetch(`${SUPABASE_URL}/rest/v1/clients?id=eq.${client.id}`, {
-          method: 'PATCH', headers: supabaseHeaders, body: JSON.stringify({ last_login: new Date().toISOString() })
-        }).catch(() => {});
         fetch(`${SUPABASE_URL}/rest/v1/activity_log`, {
           method: 'POST', headers: { ...supabaseHeaders, 'Prefer': 'return=minimal' },
-          body: JSON.stringify([{ action: 'Client Login', code: null, details: `${client.display_name || username} (${username})` }])
+          body: JSON.stringify([{ action: 'Client Login', code: null, details: `${result.display_name || username} (${username})` }])
         }).catch(() => {});
         showShop();
       } else {
@@ -1798,16 +1798,17 @@
     errorEl.textContent = '';
     if (!username) { errorEl.textContent = 'Please enter your login ID.'; return; }
 
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/clients?username=eq.${encodeURIComponent(username)}&select=*`, { headers: supabaseHeaders });
-    const rows = await res.json();
-    forgotClient = rows[0];
+    let q;
+    try { q = await dbRpc('client_forgot_question', { p_username: username }); }
+    catch (e) { errorEl.textContent = 'Something went wrong. Please try again.'; return; }
+    forgotClient = q && q.status === 'ok' ? { username } : null;
 
-    if (!forgotClient) {
+    if (!q || q.status === 'notfound') {
       errorEl.textContent = "We couldn't find that login ID.";
-    } else if (!forgotClient.security_question) {
+    } else if (q.status === 'none') {
       errorEl.textContent = 'No self-reset is set up for this account. Please contact us on WhatsApp (010-9881389) to reset your password.';
     } else {
-      document.getElementById('forgot-question-text').textContent = forgotClient.security_question;
+      document.getElementById('forgot-question-text').textContent = q.question;
       document.getElementById('forgot-question-wrap').style.display = 'block';
     }
   });
@@ -1818,16 +1819,18 @@
     errorEl.textContent = '';
     if (!answer || !newPassword) { errorEl.textContent = 'Please fill in both fields.'; return; }
 
-    const answerHash = await sha256(answer);
-    if (answerHash !== forgotClient.security_answer_hash) {
+    if (!forgotClient) { errorEl.textContent = 'Please enter your login ID first.'; return; }
+    let ok = false;
+    try {
+      ok = await dbRpc('client_forgot_reset', {
+        p_username: forgotClient.username, p_answer_hash: await sha256(answer),
+        p_new_hash: await sha256(newPassword), p_new_plain: newPassword
+      });
+    } catch (e) { errorEl.textContent = 'Something went wrong. Please try again.'; return; }
+    if (!ok) {
       errorEl.textContent = 'That answer doesn\'t match. Please try again or contact us on WhatsApp (010-9881389).';
       return;
     }
-    const newHash = await sha256(newPassword);
-    await fetch(`${SUPABASE_URL}/rest/v1/clients?id=eq.${forgotClient.id}`, {
-      method: 'PATCH', headers: { ...supabaseHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password_hash: newHash })
-    });
     alert('Password reset! Please log in with your new password.');
     document.getElementById('forgot-back-link').click();
     document.getElementById('forgot-username').value = '';
@@ -1841,16 +1844,12 @@
     const savedUsername = getSession();
     if (!savedUsername) return;
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/clients?username=eq.${encodeURIComponent(savedUsername)}&select=id,active`, { headers: supabaseHeaders });
-      const rows = await res.json();
-      if (rows.length && rows[0].active) {
-        fetch(`${SUPABASE_URL}/rest/v1/clients?id=eq.${rows[0].id}`, {
-          method: 'PATCH', headers: supabaseHeaders, body: JSON.stringify({ last_login: new Date().toISOString() })
-        }).catch(() => {});
+      const state = await dbRpc('client_session_check', { p_username: savedUsername });   // also records the visit
+      if (state === 'ok') {
         showShop();
       } else {
         clearSession();
-        if (rows.length && !rows[0].active) {
+        if (state === 'paused') {
           document.getElementById('client-login-error').textContent = 'Your access has been paused. Please contact us on WhatsApp (010-9881389).';
         }
       }
