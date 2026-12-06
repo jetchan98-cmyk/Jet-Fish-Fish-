@@ -2078,9 +2078,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     });
   }
 
-  // Re-cuts a photo to the catalog box shape so it is never stretched.
-  // Normal photos are cropped to fill the box (centred on the fish); very tall or
-  // very wide photos are shown whole on a light background instead of being cut hard.
+  // Fits a photo into the catalog box shape WITHOUT stretching and WITHOUT cutting
+  // anything off: the whole photo is shown, and any leftover space is filled with a
+  // soft blurred copy of the same photo (made by shrinking it tiny and scaling back
+  // up, which works in every browser including iPhone Safari).
   function fitPhotoToBox(dataUrl, boxAspect) {
     return new Promise((resolve) => {
       const img = new Image();
@@ -2088,18 +2089,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         const W = 420, H = Math.round(W / boxAspect);   // ~170 dpi at card size: sharp, small file
         const c = document.createElement('canvas'); c.width = W; c.height = H;
         const ctx = c.getContext('2d');
-        ctx.fillStyle = '#EEF2F0'; ctx.fillRect(0, 0, W, H);
         const a = img.width / img.height;
-        if (a >= 0.95 && a <= 2.0) {            // crop to fill
-          let sw = img.width, sh = img.height, sx = 0, sy = 0;
-          if (a > boxAspect) { sw = img.height * boxAspect; sx = (img.width - sw) / 2; }
-          else { sh = img.width / boxAspect; sy = (img.height - sh) / 2; }
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
-        } else {                                 // show whole photo
-          const sc = Math.min(W / img.width, H / img.height);
-          const w = img.width * sc, h = img.height * sc;
-          ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
-        }
+        // blurred background: cover-fit the photo into a tiny canvas, then scale it up
+        const t = document.createElement('canvas'); t.width = 16; t.height = Math.max(1, Math.round(16 / boxAspect));
+        const tctx = t.getContext('2d');
+        let sw = img.width, sh = img.height, sx = 0, sy = 0;
+        if (a > boxAspect) { sw = img.height * boxAspect; sx = (img.width - sw) / 2; } else { sh = img.width / boxAspect; sy = (img.height - sh) / 2; }
+        tctx.drawImage(img, sx, sy, sw, sh, 0, 0, t.width, t.height);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(t, 0, 0, W, H);
+        ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(0, 0, W, H);
+        // the whole photo, centred
+        const sc = Math.min(W / img.width, H / img.height);
+        const w = img.width * sc, h = img.height * sc;
+        ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
         resolve(c.toDataURL('image/jpeg', 0.75));
       };
       img.onerror = () => resolve(dataUrl);
