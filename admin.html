@@ -388,6 +388,18 @@
   .fc-btn.edit:hover, .qa-outline:hover { background: var(--accent-soft); }
 
   .avail-filter-toggle, .dash-seg { background: #E3E8E6; }
+  .perm-card h3 { display: flex; align-items: center; gap: 8px; }
+  .perm-count { font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 700; background: var(--accent-soft); color: var(--accent); padding: 2px 9px; border-radius: 10px; }
+  .perm-manage-toggle { display: block; width: 100%; margin-top: 10px; border: none; background: none; color: var(--accent); font-weight: 700; font-size: 13px; padding: 6px 0; text-align: center; }
+  .perm-list { border-top: 1px solid var(--line); margin-top: 6px; max-height: 320px; overflow-y: auto; }
+  .perm-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .perm-row .st { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; margin-left: 6px; }
+  .perm-row .st.on { background: var(--accent-soft); color: var(--accent); }
+  .perm-row .st.off { background: #F2F3F4; color: var(--ink-soft); }
+  .perm-remove { border: 1px solid var(--line); background: var(--panel); color: var(--red); width: 30px; height: 30px; border-radius: 50%; font-size: 16px; line-height: 1; flex-shrink: 0; }
+  .perm-setup { margin-top: 10px; font-size: 13px; background: #FFF7E6; color: #92400E; padding: 10px 12px; border-radius: 8px; }
+  .perm-keep-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; }
+  .perm-keep-row input { width: 18px; height: 18px; accent-color: var(--accent); }
   /* Cards: softer, rounder, consistent */
   .editor-card, .form-card, .fish-card { border-radius: var(--radius); border-color: var(--line); box-shadow: 0 1px 2px rgba(20,24,26,0.04); }
   .reports-toggle-btn { font-family: 'Space Grotesk', sans-serif; font-size: 15px; }
@@ -706,6 +718,29 @@ Angel	AGL-0022	Black Angel 黑鲳	4-5cm	1xRM3 / 50xRM2.50	AGL-0022.jpg"></textar
 
     <!-- ================= TURN ON/OFF FISH AND ADD ON ================= -->
     <section class="panel" id="panel-toggle">
+      <!-- PERMANENT FISH: always-available fish, one tap to turn them all ON -->
+      <div class="editor-card perm-card" id="perm-card">
+        <div class="perm-head">
+          <div>
+            <h3 style="margin-bottom:2px;">⭐ Permanent Fish <span id="perm-count" class="perm-count">0</span></h3>
+            <div class="sub" id="perm-sub" style="margin-bottom:0;">Fish you always have.</div>
+          </div>
+        </div>
+        <button class="save-btn" id="perm-turnon-btn" style="margin:12px 0 0;">Turn ON permanent fish</button>
+        <button type="button" class="perm-manage-toggle" id="perm-manage-toggle">Manage list ▾</button>
+        <div id="perm-manage" style="display:none;">
+          <div id="perm-list" class="perm-list"></div>
+          <div style="font-size:12px; font-weight:600; color:var(--ink-soft); margin:12px 0 6px;">Add fish (paste codes, one per line)</div>
+          <textarea class="bulk-textarea" id="perm-add-textarea" style="min-height:80px;" placeholder="TET-0751
+GGF-1071"></textarea>
+          <div id="perm-add-preview" style="font-size:12.5px; margin-top:6px;"></div>
+          <button class="qa-btn qa-outline" id="perm-add-btn" style="width:100%; margin-top:8px;">Add to permanent list</button>
+        </div>
+        <div id="perm-setup" class="perm-setup" style="display:none;">
+          One-time setup needed: run <b>jetfish_permanent_fish.sql</b> in Supabase, then refresh.
+        </div>
+      </div>
+
       <div class="import-mode-toggle">
         <button class="mode-btn active" data-mode="codes">This Week's List</button>
         <button class="mode-btn" data-mode="turnoff">Turn Off Some</button>
@@ -723,6 +758,7 @@ Angel	AGL-0022	Black Angel 黑鲳	4-5cm	1xRM3 / 50xRM2.50	AGL-0022.jpg"></textar
           <textarea class="bulk-textarea" id="codes-textarea" style="min-height:160px;" placeholder="AGL-0628
 BET-0166
 BAB-9042"></textarea>
+          <label class="perm-keep-row"><input type="checkbox" id="codes-keep-permanent" checked> Keep permanent fish ON <span id="codes-keep-permanent-n" style="color:var(--ink-soft);"></span></label>
         </div>
 
         <div class="editor-card">
@@ -1485,6 +1521,7 @@ BET-0166"></textarea>
   function renderStockList(resetPaging, scrollToTop = resetPaging) {
     updateReportsOnCount();
     updateFixList();
+    renderPermanent();
     const list = getFilteredSortedStockList();
 
     // Show the "Clear all featured" shortcut only while viewing the Featured filter.
@@ -3064,6 +3101,11 @@ BET-0166"></textarea>
       const f = byCodeUpper[normalizeCode(code)];
       if (f) matched.push(f); else unknown.push(code);
     });
+    // "Keep permanent fish ON": permanent fish count as if they were pasted too
+    if (lines.length && document.getElementById('codes-keep-permanent').checked) {
+      const have = new Set(matched.map(f => normalizeCode(f.code)));
+      fishList.filter(f => f.permanent && !have.has(normalizeCode(f.code))).forEach(f => matched.push(f));
+    }
 
     const matchedCodesUpper = new Set(matched.map(f => f.code.toUpperCase()));
     const offMatched = matched.filter(f => !f.available);
@@ -3096,6 +3138,115 @@ BET-0166"></textarea>
     if (x.classList.contains('cancel-fish-btn')) set.add(key); else set.delete(key);
     if (x.dataset.mode === 'codes') renderCodesPreview(); else renderAddOnPreview();
   });
+
+  // ---------- PERMANENT FISH ----------
+  const permEsc = t => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function permanentReady() { return fishList.length === 0 || fishList.some(f => 'permanent' in f); }
+  function renderPermanent() {
+    const card = document.getElementById('perm-card');
+    if (!card) return;
+    const ready = permanentReady();
+    document.getElementById('perm-setup').style.display = ready ? 'none' : 'block';
+    ['perm-turnon-btn', 'perm-manage-toggle'].forEach(id => document.getElementById(id).style.display = ready ? '' : 'none');
+    if (!ready) { document.getElementById('perm-manage').style.display = 'none'; return; }
+    const perm = fishList.filter(f => f.permanent).sort((a, b) => a.code.localeCompare(b.code));
+    const off = perm.filter(f => !f.available);
+    document.getElementById('perm-count').textContent = perm.length;
+    document.getElementById('perm-sub').textContent = perm.length
+      ? (off.length ? `${off.length} of ${perm.length} are OFF right now.` : `All ${perm.length} are ON.`)
+      : 'None yet. Tap "Manage list" to add the fish you always have.';
+    const btn = document.getElementById('perm-turnon-btn');
+    btn.disabled = off.length === 0;
+    btn.textContent = off.length ? `Turn ON permanent fish (${off.length})` : 'All permanent fish are ON ✓';
+    document.getElementById('perm-list').innerHTML = perm.length
+      ? perm.map(f => `<div class="perm-row"><span>${permEsc(f.code)} — ${permEsc(f.name)}<span class="st ${f.available ? 'on' : 'off'}">${f.available ? 'ON' : 'OFF'}</span></span><button type="button" class="perm-remove" data-code="${permEsc(f.code)}" title="Remove from permanent list">×</button></div>`).join('')
+      : '<div style="color:var(--ink-soft); font-size:13px; padding:8px 0;">No permanent fish yet.</div>';
+    const keepN = document.getElementById('codes-keep-permanent-n');
+    if (keepN) keepN.textContent = perm.length ? `(${perm.length})` : '';
+    renderPermAddPreview();
+  }
+  function permAddCodes() {
+    const lines = document.getElementById('perm-add-textarea').value.split('\n').map(l => l.trim()).filter(Boolean);
+    const byKey = new Map(fishList.map(f => [normalizeCode(f.code), f]));
+    const seen = new Set(), add = [], already = [], unknown = [];
+    lines.forEach(c => {
+      const k = normalizeCode(c); if (seen.has(k)) return; seen.add(k);
+      const f = byKey.get(k);
+      if (!f) unknown.push(c); else if (f.permanent) already.push(f); else add.push(f);
+    });
+    return { add, already, unknown };
+  }
+  function renderPermAddPreview() {
+    const el = document.getElementById('perm-add-preview');
+    const r = permAddCodes();
+    const parts = [];
+    if (r.add.length) parts.push(`<div style="color:var(--accent); font-weight:600;">Will add ${r.add.length}: ${r.add.map(f => permEsc(f.code + ' — ' + f.name)).join(', ')}</div>`);
+    if (r.already.length) parts.push(`<div style="color:var(--ink-soft);">Already permanent: ${r.already.map(f => permEsc(f.code)).join(', ')}</div>`);
+    r.unknown.forEach(c => parts.push(`<div style="color:var(--red);">${unknownCodeLabel(c)}</div>`));
+    el.innerHTML = parts.join('');
+    const b = document.getElementById('perm-add-btn');
+    b.disabled = r.add.length === 0;
+    b.textContent = r.add.length ? `Add ${r.add.length} to permanent list` : 'Add to permanent list';
+  }
+  async function setPermanent(codes, value) {
+    const list = codes.map(c => `"${String(c).replace(/"/g, '\\"')}"`).join(',');
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/fish?code=in.(${encodeURIComponent(list)})`, {
+      method: 'PATCH', headers: { ...headers, 'Prefer': 'return=representation' }, body: JSON.stringify({ permanent: value })
+    });
+    if (!res.ok) throw new Error('save failed');
+    const rows = await res.json();
+    const changed = new Set(rows.map(r => r.code));
+    fishList.forEach(f => { if (changed.has(f.code)) f.permanent = value; });
+    return rows.length;
+  }
+  document.getElementById('perm-manage-toggle').addEventListener('click', () => {
+    const box = document.getElementById('perm-manage');
+    const open = box.style.display === 'none';
+    box.style.display = open ? 'block' : 'none';
+    document.getElementById('perm-manage-toggle').textContent = open ? 'Done ▴' : 'Manage list ▾';
+  });
+  document.getElementById('perm-add-textarea').addEventListener('input', renderPermAddPreview);
+  document.getElementById('perm-add-btn').addEventListener('click', async () => {
+    const r = permAddCodes();
+    if (!r.add.length) return;
+    const b = document.getElementById('perm-add-btn'); b.disabled = true; b.textContent = 'Saving…';
+    try {
+      await setPermanent(r.add.map(f => f.code), true);
+      logActivity('Permanent fish added', null, formatFishLogList(r.add));
+      document.getElementById('perm-add-textarea').value = '';
+      showToast(`${r.add.length} added to permanent fish`);
+    } catch (e) { alert('Could not save. Please try again.'); }
+    renderPermanent(); renderCodesPreview();
+  });
+  document.getElementById('perm-list').addEventListener('click', async (e) => {
+    const x = e.target.closest('.perm-remove');
+    if (!x) return;
+    const f = fishList.find(z => z.code === x.dataset.code);
+    if (!confirm(`Remove ${x.dataset.code}${f ? ' — ' + f.name : ''} from permanent fish?\n(It stays ON or OFF as it is now.)`)) return;
+    try {
+      await setPermanent([x.dataset.code], false);
+      logActivity('Permanent fish removed', x.dataset.code, f ? f.name : '');
+      showToast('Removed from permanent fish');
+    } catch (err) { alert('Could not save. Please try again.'); }
+    renderPermanent(); renderCodesPreview();
+  });
+  document.getElementById('perm-turnon-btn').addEventListener('click', async () => {
+    const off = fishList.filter(f => f.permanent && !f.available);
+    if (!off.length) return;
+    if (!confirm(`Turn ON ${off.length} permanent fish?`)) return;
+    const b = document.getElementById('perm-turnon-btn'); b.disabled = true; b.textContent = 'Turning ON…';
+    try {
+      await applyAvailabilityChanges(off.map(f => ({ code: f.code, available: true })), 'Permanent fish');
+      logActivity('Permanent fish turned ON', null, `${off.length} turned ON<br><br>${formatFishLogList(off)}`);
+      await loadFish(); populateCatFilter();
+    } catch (e) { alert('Could not turn them ON. Please try again.'); }
+    renderPermanent(); renderCodesPreview();
+  });
+  document.getElementById('codes-keep-permanent').addEventListener('change', (e) => {
+    try { localStorage.setItem('jetfish_admin_keep_permanent', e.target.checked ? '1' : '0'); } catch (err) {}
+    renderCodesPreview();
+  });
+  try { if (localStorage.getItem('jetfish_admin_keep_permanent') === '0') document.getElementById('codes-keep-permanent').checked = false; } catch (e) {}
 
   function renderCodesPreview() {
     const r = analyzeCodesInput();
