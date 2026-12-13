@@ -2208,7 +2208,12 @@ BET-0166"></textarea>
         const sc = Math.min(W / img.width, H / img.height);
         const w = img.width * sc, h = img.height * sc;
         ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
-        resolve(c.toDataURL('image/jpeg', 0.75));
+        // Same file size on every device: iPhone Safari saves JPEGs much bigger than Chrome at the
+        // same quality, so each photo gets a size budget and is re-saved lighter until it fits.
+        const BUDGET = 16 * 1024 * 4 / 3;   // ~16 KB per photo (as base64 text) — about what Chrome makes
+        let q = 0.75, out = c.toDataURL('image/jpeg', q);
+        while (out.length > BUDGET && q > 0.3) { q -= 0.08; out = c.toDataURL('image/jpeg', q); }
+        resolve(out);
       };
       img.onerror = () => resolve(dataUrl);
       img.src = dataUrl;
@@ -2265,6 +2270,12 @@ BET-0166"></textarea>
     pdfBold = false;
   }
 
+  // Text sizes on the photo-catalog cards
+  const CARD_TXT = Object.assign({
+    name: 10.5, zh: 10.5, zhColor: [22, 26, 29], zhBold: false, meta: 8.5,      // Chinese name same size as English
+    label: 9.5, labelColor: [60, 66, 70], labelBold: false, price: 13            // bigger, darker "1 pc / 50+ pcs"
+  }, window.PDF_CARD_TXT || {});
+
   function drawPhotoCatalogSection(doc, available, photoData) {
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -2313,22 +2324,28 @@ BET-0166"></textarea>
       pdfPill(doc, String(f.category || '').toUpperCase(), x + 6, y + 6, 7, [255, 255, 255], PDF_GREEN, false);
       if (f.preorder) pdfPill(doc, 'Pre-order', x + cellW - 6, y + 6, 7, PDF_ORANGE, [255, 255, 255], true);
 
-      // text block
+      // text block (sizes in CARD_TXT)
+      const T = CARD_TXT;
       const tx = x + pad, tw = cellW - pad * 2;
       let ty = y + photoH + 15;
       pdfBold = true;
-      const nameLines = pdfWrapText(doc, f.name || '', tw, 10.5, 2);
+      const nameLines = pdfWrapText(doc, f.name || '', tw, T.name, 2);
       doc.setTextColor(PDF_INK[0], PDF_INK[1], PDF_INK[2]);
-      nameLines.forEach(l => { pdfDrawText(doc, l, tx, ty, 10.5); ty += 12.5; });
+      nameLines.forEach(l => { pdfDrawText(doc, l, tx, ty, T.name); ty += T.name * 1.2; });
       pdfBold = false;
-      if (f.zh) { doc.setTextColor(70, 76, 80); pdfDrawText(doc, pdfWrapText(doc, f.zh, tw, 9.5, 1)[0], tx, ty, 9.5); ty += 12; }
+      if (f.zh) {
+        doc.setTextColor(T.zhColor[0], T.zhColor[1], T.zhColor[2]);
+        pdfBold = T.zhBold;
+        pdfDrawText(doc, pdfWrapText(doc, f.zh, tw, T.zh, 1)[0], tx, ty, T.zh); ty += T.zh * 1.25;
+        pdfBold = false;
+      }
       doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]);
-      pdfDrawText(doc, [f.code, f.size].filter(Boolean).join('   ·   '), tx, ty, 8.5);
+      pdfDrawText(doc, [f.code, f.size].filter(Boolean).join('   ·   '), tx, ty, T.meta);
 
       // prices pinned to the bottom of the card: equal-size blocks side by side,
       // bulk (offer) prices highlighted in gold so customers notice the deal
       const tiers = (f.tiers || []).map(t => ({ qty: Number(t.qty), price: Number(t.price) })).sort((p, q) => p.qty - q.qty).slice(0, 3);
-      const blockW = tw / 3, blockH = 30, by0 = y + cellH - pad - blockH;
+      const blockW = tw / 3, blockH = T.label + T.price + 10, by0 = y + cellH - pad - blockH;
       if (!tiers.length) {
         doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]); pdfDrawText(doc, 'Ask for price', tx, by0 + 20, 11);
       }
@@ -2340,13 +2357,15 @@ BET-0166"></textarea>
           doc.line(bx + 1, by0 + 3, bx + 1, by0 + blockH - 2);
         }
         const label = t.qty === 1 ? '1 pc' : `${t.qty}+ pcs`;
-        doc.setTextColor(PDF_GREY[0], PDF_GREY[1], PDF_GREY[2]);
-        pdfDrawText(doc, label, cx, by0 + 10, 7.5);
+        doc.setTextColor(T.labelColor[0], T.labelColor[1], T.labelColor[2]);
+        pdfBold = T.labelBold;
+        pdfDrawText(doc, label, cx, by0 + T.label + 2.5, pdfFitOneLine(doc, label, blockW - (j > 0 ? 10 : 4), T.label, 7));
+        pdfBold = false;
         const priceTxt = 'RM' + t.price.toFixed(2);
-        const size = pdfFitOneLine(doc, priceTxt, blockW - (j > 0 ? 10 : 4), 13, 9);
+        const size = pdfFitOneLine(doc, priceTxt, blockW - (j > 0 ? 10 : 4), T.price, 9);
         pdfBold = true;
         doc.setTextColor(PDF_GREEN[0], PDF_GREEN[1], PDF_GREEN[2]);
-        pdfDrawText(doc, priceTxt, cx, by0 + 25, size);
+        pdfDrawText(doc, priceTxt, cx, by0 + T.label + 4 + T.price, size);
         pdfBold = false;
       });
     });
