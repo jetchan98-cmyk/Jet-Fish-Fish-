@@ -77,7 +77,7 @@
     .editor-card, .form-card { max-width: 640px; margin-left: auto; margin-right: auto; }
     .quick-actions { max-width: 480px; }
     .avail-filter-toggle { max-width: 340px; }
-    #stock-edit-view, #panel-fishdata, #panel-toggle { max-width: 640px; margin: 0 auto; }
+    #stock-edit-view, #panel-toggle { max-width: 640px; margin: 0 auto; }
     #bulk-images-results { max-width: 1200px; margin: 0 auto 16px; }
     .bi-table { white-space: normal; }
     #fish-card-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; align-items: start; }
@@ -448,7 +448,6 @@
         <div class="more-menu-dropdown" id="more-menu-dropdown">
           <button class="more-menu-item" data-panel="dashboard">📊 Dashboard</button>
           <button class="more-menu-item" id="open-sheet-btn" type="button" style="display:flex; justify-content:space-between; align-items:center;"><span>📗 Open Google Sheet</span><span id="change-sheet-link" title="Change link" style="padding:0 4px; color:var(--ink-soft);">✎</span></button>
-          <button class="more-menu-item" data-panel="fishdata">Add New Fish Data</button>
           <button class="more-menu-item" data-panel="newimages">Add New Images</button>
           <button class="more-menu-item" data-panel="toggle">Weekly ON / OFF</button>
           <button class="more-menu-item" data-panel="saleslookup">Who Bought This Fish</button>
@@ -697,22 +696,6 @@
             <tbody id="bi-table-body"></tbody>
           </table>
         </div>
-      </div>
-    </section>
-
-    <!-- ================= ADD NEW FISH DATA ================= -->
-    <section class="panel" id="panel-fishdata">
-      <div class="editor-card">
-        <h3>Weekly Import</h3>
-        <div class="sub">Paste your fish list straight from Excel/Google Sheets to add many at once.</div>
-        <textarea class="bulk-textarea" id="bulk-textarea" placeholder="Group	Code	Fish	Size	Price	ImageFile
-Angel	AGL-0022	Black Angel 黑鲳	4-5cm	1xRM3 / 50xRM2.50	AGL-0022.jpg"></textarea>
-        <div class="bulk-hint">
-          Paste rows copied directly from your spreadsheet (tab-separated): <b>Group, Code, Fish, Size, Price, ImageFile</b>.<br>
-          Existing Codes get updated; new Codes get added as <b>not available</b> until toggled on in Stocks.
-        </div>
-        <button class="save-btn" id="bulk-import-btn" type="button">Import</button>
-        <div class="result-msg" id="bulk-result"></div>
       </div>
     </section>
 
@@ -3031,55 +3014,6 @@ BET-0166"></textarea>
     } catch (err) {
       console.error(err);
       showToast('Fish created, but could not refresh the list — reload the page');
-    }
-  });
-
-  // ---------- BULK IMPORT ----------
-  function parseBulkText(text) {
-    const lines = text.split('\n').map(l => l.replace(/\r$/, '')).filter(l => l.trim() !== '');
-    if (!lines.length) return [];
-    let startIdx = 0;
-    if (/group/i.test(lines[0]) && /code/i.test(lines[0])) startIdx = 1;
-    const rows = [];
-    for (let i = startIdx; i < lines.length; i++) {
-      const cols = lines[i].split('\t');
-      if (cols.length < 3) continue;
-      const [group, code, fish, size, price] = cols;
-      if (!code || !fish) continue;
-      const { name, zh } = splitFishName(fish);
-      const tiers = parsePriceField(price);
-      rows.push({ code: code.trim(), category: (group || '').trim(), name, zh, size: (size || '').trim(), price: tiers[0].price, tiers });
-    }
-    return rows;
-  }
-
-  document.getElementById('bulk-import-btn').addEventListener('click', async () => {
-    const text = document.getElementById('bulk-textarea').value;
-    const resultEl = document.getElementById('bulk-result');
-    const rows = parseBulkText(text);
-    if (!rows.length) { resultEl.innerHTML = `<span class="err">No valid rows found.</span>`; return; }
-    resultEl.innerHTML = `Importing ${rows.length} fish…`;
-
-    const existingByCode = {};
-    fishList.forEach(f => { existingByCode[f.code] = f; });
-    const finalPayload = rows.map(r => {
-      const existing = existingByCode[r.code];
-      return { ...r, available: existing ? existing.available : false, featured: existing ? existing.featured : false, images: existing ? existing.images : [] };
-    });
-
-    try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/fish?on_conflict=code`, {
-        method: 'POST', headers: { ...headers, 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(finalPayload)
-      });
-      if (!res.ok) throw new Error(await res.text());
-      resultEl.innerHTML = `<span class="ok">Imported ${rows.length} fish successfully.</span> New fish are set to "not available" until toggled on.`;
-      logActivity('Full Product Import', null, `${rows.length} rows imported`);
-      document.getElementById('bulk-textarea').value = '';
-      await loadFish(); populateCatFilter();
-    } catch (err) {
-      console.error(err);
-      resultEl.innerHTML = `<span class="err">Import failed. Check your data format and try again.</span>`;
     }
   });
 
